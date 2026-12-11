@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
 import os
 import re
 import urllib.parse
@@ -25,14 +26,18 @@ from mcp.server.fastmcp import FastMCP
 mcp = FastMCP("keepa-reseller")
 
 KEEPA_EPOCH = datetime(2011, 1, 1, tzinfo=timezone.utc)
-DOMAINS = {"us": "1", "uk": "2", "de": "3", "fr": "4", "jp": "5", "ca": "6", "it": "8", "es": "9", "in": "10", "mx": "11"}
+US_DOMAIN = "1"  # amazon.com; prices below are US dollars
 CODE_RE = re.compile(r"[A-Za-z0-9]{8,14}")
 SECRET_RE = re.compile(r"(?i)(api[_-]?key|key|token|secret|password|authorization|bearer)\s*[:=]\s*[^&\s\"']+")
 
 
-def redact(text: str, limit: int = 300) -> str:
-    """Strip anything that looks like a credential from an error message."""
-    return SECRET_RE.sub(r"\1=[REDACTED]", str(text or ""))[:limit]
+def redact(text, limit: int = 300) -> str:
+    """Make any error safe to show: remove the key itself, then anything labeled like a credential."""
+    s = text if isinstance(text, str) else json.dumps(text, default=str) if isinstance(text, (dict, list)) else str(text or "")
+    key = os.environ.get("KEEPA_API_KEY", "").strip()
+    if key:
+        s = s.replace(key, "[REDACTED]")
+    return SECRET_RE.sub(r"\1=[REDACTED]", s)[:limit]
 
 
 def _fetch(url: str) -> bytes:
@@ -114,14 +119,14 @@ def _codes(text: str) -> list[str]:
 
 
 @mcp.tool()
-def keepa_lookup(codes: str, marketplace: str = "us") -> dict:
-    """Price and sales-rank history for up to 10 ASINs or UPC/EAN barcodes (comma list).
+def keepa_lookup(codes: str) -> dict:
+    """Amazon.com price and sales-rank history for up to 10 ASINs or UPC/EAN barcodes (comma list).
     Returns current new price, buy box, rank, 30/90-day rank drops (a sales proxy) and
     the min/max/last of the price and rank history. About 1 Keepa token per product."""
     items = _codes(codes)
     if not items:
         return {"error": "give 1-10 ASINs or UPC/EAN codes, comma separated"}
-    params = {"domain": DOMAINS.get(marketplace.lower(), "1"), "stats": "180", "history": "1", "buybox": "1"}
+    params = {"domain": US_DOMAIN, "stats": "180", "history": "1", "buybox": "1"}
     barcodes = [c for c in items if c.isdigit()]
     asins = [c.upper() for c in items if not c.isdigit()]
     results, tokens = [], None
@@ -132,18 +137,25 @@ def keepa_lookup(codes: str, marketplace: str = "us") -> dict:
         tokens = data.get("tokensLeft", tokens)
         if data.get("error") and not data.get("products"):
             return {"error": redact(data["error"]), "tokens_left": tokens}
-        results += [summarize(p) for p in data.get("products") or [] if isinstance(p, dict)]
-    found = {r["asin"] for r in results}
-    return {"results": results, "not_found": [a for a in asins if a not in found], "tokens_left": tokens}
+        for p in data.get("products") or []:
+            if isinstance(p, dict) and p.get("asin"):
+                r = summarize(p)
+                r["barcodes"] = [str(c) for c in (p.get("upcList") or []) + (p.get("eanList") or [])]
+                results.append(r)
+    found_asins = {r["asin"] for r in results}
+    found_codes = {c.lstrip("0") for r in results for c in r.pop("barcodes")}
+    missing = [a for a in asins if a not in found_asins] + [c for c in barcodes if c.lstrip("0") not in found_codes]
+    return {"results": results, "not_found": missing, "tokens_left": tokens}
 
 
 @mcp.tool()
 def keepa_finder(title: str = "", brand: str = "", min_price: float = 0, max_price: float = 0,
-                 max_rank: int = 0, min_drops_30: int = 0, limit: int = 50, marketplace: str = "us") -> dict:
+                 max_rank: int = 0, min_drops_30: int = 0, limit: int = 50) -> dict:
     """Keepa Product Finder: ASINs matching title words, brand, new-price range, best
     sales rank and minimum 30-day rank drops. Costs about 10+ tokens per call and returns
     ASINs only; run keepa_lookup on the few that look best."""
-    sel: dict = {"perPage": max(50, min(int(limit), 200)), "page": 0}
+    limit = max(1, min(int(limit), 200))
+    sel: dict = {"perPage": max(50, limit), "page": 0}
     if title.strip():
         sel["title"] = title.strip()
     if brand.strip():
@@ -158,11 +170,11 @@ def keepa_finder(title: str = "", brand: str = "", min_price: float = 0, max_pri
         sel["salesRankDrops30_gte"] = int(min_drops_30)
     if len(sel) == 2:
         return {"error": "add at least one filter (title, brand, price, rank or drops)"}
-    data = keepa_get("query", {"domain": DOMAINS.get(marketplace.lower(), "1"), "selection": json.dumps(sel)})
+    data = keepa_get("query", {"domain": US_DOMAIN, "selection": json.dumps(sel)})
     if data.get("error"):
         return {"error": redact(data["error"]), "tokens_left": data.get("tokensLeft")}
     asins = data.get("asinList") or []
-    return {"total_matches": data.get("totalResults"), "asins": asins[: int(limit)], "tokens_left": data.get("tokensLeft")}
+    return {"total_matches": data.get("totalResults"), "asins": asins[:limit], "tokens_left": data.get("tokensLeft")}
 
 
 @mcp.tool()
@@ -186,15 +198,22 @@ def profit_check(sell_price: float, buy_cost: float = 0, referral_pct: float = 1
         return {"error": "sell_price must be above 0"}
     fees = round(sell_price * referral_pct / 100 + fulfillment_fee + inbound_ship, 2)
     payout = round(sell_price - fees, 2)
-    # Highest cost c with payout - c >= min_profit and (payout - c) / c >= min_roi.
-    roi = min_roi_pct / 100
-    max_cost = round(max(0.0, min(payout - min_profit, payout / (1 + roi) if roi > -1 else payout)), 2)
+    # Highest cost c with payout - c >= min_profit and (payout - c) / c >= min_roi,
+    # rounded DOWN to the cent so buying at exactly max_buy_cost still passes.
+    roi = max(min_roi_pct, 0) / 100
+    limit_cost = min(payout - min_profit, payout / (1 + roi))
+    max_cost = math.floor(limit_cost * 100 + 1e-9) / 100
     out = {"sell_price": sell_price, "fees": fees, "payout": payout,
-           "max_buy_cost": max_cost, "rule": f"profit >= ${min_profit:g} and ROI >= {min_roi_pct:g}%"}
+           "rule": f"profit >= ${min_profit:g} and ROI >= {min_roi_pct:g}%"}
+    if max_cost > 0:
+        out["max_buy_cost"] = max_cost
+    else:
+        out["max_buy_cost"] = None
+        out["note"] = "No buy cost clears these rules at this sell price."
     if buy_cost > 0:
         profit = round(payout - buy_cost, 2)
         out.update(buy_cost=buy_cost, profit=profit, roi_pct=round(profit / buy_cost * 100, 1),
-                   passes=profit >= min_profit and profit / buy_cost >= roi)
+                   passes=profit >= min_profit and profit / buy_cost >= roi - 1e-9)
     return out
 
 

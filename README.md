@@ -17,12 +17,12 @@ account, no listings, nothing that can buy, list or change anything.
 | `keepa_tokens` | Tokens left and refill rate | free |
 | `profit_check` | Plain math, no API call: fees, payout, profit, ROI, and the highest buy cost that still clears your rules | none |
 
-Every Keepa answer includes `tokens_left`, so the agent can pace itself.
+Keepa answers include `tokens_left`, so the agent can pace itself. Prices are Amazon.com, in US dollars.
 
 ## Safety
 
 - **Read-only.** Keepa's API can't buy or list, and the server exposes only the four tools above (a test checks this).
-- **Your key stays yours.** It's read from the `KEEPA_API_KEY` environment variable, never returned, and removed from error messages (also tested).
+- **Your key stays yours.** It's read from the `KEEPA_API_KEY` environment variable, never returned, and scrubbed from every error message, labeled or not (also tested).
 - **A blank cost isn't $0.** `profit_check` without `buy_cost` answers "the most you should pay", never "it was free".
 
 ## Run it

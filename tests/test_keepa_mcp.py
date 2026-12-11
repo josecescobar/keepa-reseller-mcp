@@ -54,7 +54,15 @@ def test_upcs_go_in_code_param_and_asins_in_asin(keepa):
     out = k.keepa_lookup("012345678905, b0test0002")
     assert any("code=012345678905" in c for c in calls)
     assert any("asin=B0TEST0002" in c for c in calls)
-    assert out["not_found"] == ["B0TEST0002"]
+    assert out["not_found"] == ["B0TEST0002", "012345678905"]
+
+
+def test_upc_found_by_barcode_match(keepa):
+    _, replies = keepa
+    replies["product"] = {"products": [dict(PRODUCT, eanList=["0012345678905"])], "tokensLeft": 50}
+    out = k.keepa_lookup("012345678905")
+    assert out["not_found"] == [] and out["results"][0]["asin"] == "B0TEST0001"
+    assert "barcodes" not in out["results"][0]
 
 
 def test_bad_codes_rejected_without_calling_keepa(keepa):
@@ -77,6 +85,21 @@ def test_key_never_leaks_in_errors(keepa):
         assert "REDACTED" in json.dumps(out)
 
 
+def test_key_never_leaks_even_unlabeled_or_structured(keepa):
+    _, replies = keepa
+    replies["token"] = RuntimeError(f"Rejected credential {FAKE_KEY}")
+    replies["query"] = {"error": {"key": FAKE_KEY, "message": "bad"}, "tokensLeft": 1}
+    for out in (k.keepa_tokens(), k.keepa_finder(brand="Acme")):
+        assert FAKE_KEY not in json.dumps(out)
+
+
+def test_finder_limit_is_clamped(keepa):
+    _, replies = keepa
+    replies["query"] = {"asinList": [f"B{i:03d}" for i in range(60)], "totalResults": 60, "tokensLeft": 9}
+    assert len(k.keepa_finder(brand="Acme", limit=-1)["asins"]) == 1
+    assert len(k.keepa_finder(brand="Acme", limit=999)["asins"]) == 60
+
+
 def test_finder_builds_selection_in_cents(keepa):
     calls, replies = keepa
     replies["query"] = {"asinList": ["B01", "B02", "B03"], "totalResults": 3, "tokensLeft": 40}
@@ -97,7 +120,14 @@ def test_profit_check_math():
     assert out["fees"] == 20 and out["payout"] == 80 and out["profit"] == 40 and out["roi_pct"] == 100.0
     assert out["passes"] is True
     # max cost: min(80 - 5, 80 / 1.3) = 61.54
-    assert out["max_buy_cost"] == 61.54
+    assert out["max_buy_cost"] == 61.53
+    at_max = k.profit_check(sell_price=100, buy_cost=61.53, referral_pct=15, fulfillment_fee=5, min_profit=5, min_roi_pct=30)
+    assert at_max["passes"] is True, "buying at exactly max_buy_cost must pass the rules"
+
+
+def test_profit_check_impossible_rules():
+    out = k.profit_check(sell_price=10, min_profit=20)
+    assert out["max_buy_cost"] is None and "No buy cost" in out["note"]
 
 
 def test_profit_check_blank_cost_is_not_free():
