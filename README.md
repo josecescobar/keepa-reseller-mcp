@@ -12,7 +12,7 @@ account, no listings, nothing that can buy, list or change anything.
 
 | Tool | What it does | Keepa cost |
 |---|---|---|
-| `keepa_lookup` | Up to 10 ASINs or UPC/EAN barcodes: current new price, buy box, sales rank, 30/90-day rank drops, and the min/max/last of price and rank history | ~1 token per product |
+| `keepa_lookup` | Up to 10 ASINs or UPC/EAN barcodes: current new price, buy box, sales rank, 30/90-day rank drops, and the min/max/last of price and rank history | ~3 tokens per product (buy box data included) |
 | `keepa_finder` | Product Finder by title words, brand, price range, best rank and minimum 30-day rank drops. Returns ASINs. | ~10+ tokens |
 | `keepa_tokens` | Tokens left and refill rate | free |
 | `profit_check` | Plain math, no API call: fees, payout, profit, ROI, and the highest buy cost that still clears your rules | none |

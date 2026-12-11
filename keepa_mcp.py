@@ -122,7 +122,8 @@ def _codes(text: str) -> list[str]:
 def keepa_lookup(codes: str) -> dict:
     """Amazon.com price and sales-rank history for up to 10 ASINs or UPC/EAN barcodes (comma list).
     Returns current new price, buy box, rank, 30/90-day rank drops (a sales proxy) and
-    the min/max/last of the price and rank history. About 1 Keepa token per product."""
+    the min/max/last of the price and rank history. About 3 Keepa tokens per product
+    (1 for the product plus 2 for buy box data)."""
     items = _codes(codes)
     if not items:
         return {"error": "give 1-10 ASINs or UPC/EAN codes, comma separated"}
