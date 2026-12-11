@@ -196,24 +196,23 @@ def profit_check(sell_price: float, buy_cost: float = 0, referral_pct: float = 1
     min_roi_pct. A blank buy_cost means "work out my max cost", not "it was free"."""
     if sell_price <= 0:
         return {"error": "sell_price must be above 0"}
-    fees = round(sell_price * referral_pct / 100 + fulfillment_fee + inbound_ship, 2)
-    payout = round(sell_price - fees, 2)
+    if min(buy_cost, referral_pct, fulfillment_fee, inbound_ship, min_profit, min_roi_pct) < 0:
+        return {"error": "costs, fees and rules can't be negative"}
+    fees = sell_price * referral_pct / 100 + fulfillment_fee + inbound_ship
+    payout = sell_price - fees
     # Highest cost c with payout - c >= min_profit and (payout - c) / c >= min_roi,
     # rounded DOWN to the cent so buying at exactly max_buy_cost still passes.
-    roi = max(min_roi_pct, 0) / 100
-    limit_cost = min(payout - min_profit, payout / (1 + roi))
-    max_cost = math.floor(limit_cost * 100 + 1e-9) / 100
-    out = {"sell_price": sell_price, "fees": fees, "payout": payout,
-           "rule": f"profit >= ${min_profit:g} and ROI >= {min_roi_pct:g}%"}
-    if max_cost > 0:
-        out["max_buy_cost"] = max_cost
-    else:
-        out["max_buy_cost"] = None
+    roi = min_roi_pct / 100
+    max_cost = math.floor(min(payout - min_profit, payout / (1 + roi)) * 100 + 1e-6) / 100
+    out = {"sell_price": sell_price, "fees": round(fees, 2), "payout": round(payout, 2),
+           "rule": f"profit >= ${min_profit:g} and ROI >= {min_roi_pct:g}%",
+           "max_buy_cost": max_cost if max_cost > 0 else None}
+    if max_cost <= 0:
         out["note"] = "No buy cost clears these rules at this sell price."
     if buy_cost > 0:
-        profit = round(payout - buy_cost, 2)
-        out.update(buy_cost=buy_cost, profit=profit, roi_pct=round(profit / buy_cost * 100, 1),
-                   passes=profit >= min_profit and profit / buy_cost >= roi - 1e-9)
+        profit = payout - buy_cost  # compared unrounded; shown rounded
+        out.update(buy_cost=buy_cost, profit=round(profit, 2), roi_pct=round(profit / buy_cost * 100, 1),
+                   passes=profit >= min_profit - 1e-9 and profit / buy_cost >= roi - 1e-9)
     return out
 
 

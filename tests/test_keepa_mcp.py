@@ -139,3 +139,9 @@ def test_only_read_only_tools_are_exposed():
     import asyncio
     names = {t.name for t in asyncio.run(k.mcp.list_tools())}
     assert names == {"keepa_lookup", "keepa_finder", "keepa_tokens", "profit_check"}
+
+
+def test_profit_check_compares_unrounded_and_rejects_negatives():
+    out = k.profit_check(sell_price=100, buy_cost=95.004, referral_pct=0, min_profit=5, min_roi_pct=0)
+    assert out["passes"] is False, "$4.996 profit must not pass a $5 rule"
+    assert "error" in k.profit_check(sell_price=100, min_roi_pct=-10)
